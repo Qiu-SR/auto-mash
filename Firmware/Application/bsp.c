@@ -6,6 +6,7 @@
 
 #include "app_config.h"
 #include "lcd1602.h"
+#include "measurement_scale.h"
 
 static volatile uint32_t s_dummy;
 static volatile uint8_t s_rxHead;
@@ -325,15 +326,13 @@ uint8_t BSP_ReadDoorOpen(void)
 /* 读取衣物重量模拟量，并换算为 0～1000 的千分比。 */
 uint16_t BSP_ReadLoadPermille(void)
 {
-    return (uint16_t)(((uint32_t)BSP_ReadAdcAveraged(ADC_CHANNEL_LOAD) *
-                       1000U) / 4095U);
+    return Measurement_FromAdc(BSP_ReadAdcAveraged(ADC_CHANNEL_LOAD));
 }
 
 /* 读取衣物污浊度模拟量，并换算为 0～1000 的千分比。 */
 uint16_t BSP_ReadSoilPermille(void)
 {
-    return (uint16_t)(((uint32_t)BSP_ReadAdcAveraged(ADC_CHANNEL_SOIL) *
-                       1000U) / 4095U);
+    return Measurement_FromAdc(BSP_ReadAdcAveraged(ADC_CHANNEL_SOIL));
 }
 
 void BSP_DelayUs(uint32_t us)

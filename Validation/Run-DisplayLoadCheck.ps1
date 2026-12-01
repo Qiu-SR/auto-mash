@@ -17,12 +17,12 @@ int main(void) {
  const char *overview[]={"待机","程序:自动","水量0/0","进度0%  页1/3"};
  const char *parameters[]={"重量40% 污40%","水温25.0度","转速0","不平衡280"};
  const char *outputs[]={"进水关 排水关","加热关 门锁关","注入掩码0","翻页键切换页面"};
- unsigned before;
+ unsigned before,beforeRanges;
  ShowPage(overview);before=count;
  LCD_BeginFrame(0);LCD_PrintLine(1,"程序:快洗");LCD_EndFrame();
- printf("MODE update pixel_bytes=%u\n",count-before);before=count;
- ShowPage(parameters);printf("PAGE overview_to_parameters pixel_bytes=%u\n",count-before);before=count;
- ShowPage(outputs);printf("PAGE parameters_to_outputs pixel_bytes=%u\n",count-before);
+ printf("MODE update pixel_bytes=%u\n",count-before);before=count;beforeRanges=rangeCount;
+ ShowPage(parameters);printf("PAGE overview_to_parameters pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));before=count;beforeRanges=rangeCount;
+ ShowPage(outputs);printf("PAGE parameters_to_outputs pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));
  return 0;
 }
 '@

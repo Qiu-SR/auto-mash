@@ -1,4 +1,4 @@
-﻿#include "app_tasks.h"
+#include "app_tasks.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -12,6 +12,7 @@
 #include "bsp.h"
 #include "flash_log.h"
 #include "lcd1602.h"
+#include "measurement_scale.h"
 #include "washer_control.h"
 #include "washer_plant.h"
 #include "washer_types.h"
@@ -456,6 +457,11 @@ static const char *FaultChinese(WashingFault_t fault)
     return (unsigned)fault < 8U ? names[fault] : "\xE6\x9C\xAA\xE7\x9F\xA5\xE6\x95\x85\xE9\x9A\x9C";
 }
 
+/* 仅优化显示任务，保留其他任务及快照访问的既有编译设置。 */
+#ifdef __CC_ARM
+#pragma push
+#pragma O2
+#endif
 static void DisplayTask(void *argument)
 {
     portTickType pageChanged = xTaskGetTickCount();
@@ -524,7 +530,7 @@ static void DisplayTask(void *argument)
         }
         else if (page == 1U)
         {
-            (void)snprintf(line,sizeof(line),"\xE9\x87\x8D\xE9\x87\x8F\x25\x75\x25\x25\x20\xE6\xB1\xA1\x25\x75\x25\x25",shared.ui.loadPermille/10U,shared.ui.soilPermille/10U); LCD_PrintLine(0U,line);
+            (void)snprintf(line,sizeof(line),"\xE9\x87\x8D\xE9\x87\x8F\x25\x75\x25\x25\x20\xE6\xB1\xA1\x25\x75\x25\x25",Measurement_Percent(shared.ui.loadPermille),Measurement_Percent(shared.ui.soilPermille)); LCD_PrintLine(0U,line);
             (void)snprintf(line,sizeof(line),"\xE6\xB0\xB4\xE6\xB8\xA9\x25\x75\x2E\x25\x75\xE5\xBA\xA6",shared.ui.waterTempDeciC/10U,shared.ui.waterTempDeciC%10U); LCD_PrintLine(1U,line);
             (void)snprintf(line,sizeof(line),"\xE8\xBD\xAC\xE9\x80\x9F\x25\x64",shared.ui.drumRpm); LCD_PrintLine(2U,line);
             (void)snprintf(line,sizeof(line),"\xE4\xB8\x8D\xE5\xB9\xB3\xE8\xA1\xA1\x25\x75",shared.ui.imbalancePermille); LCD_PrintLine(3U,line);
@@ -553,6 +559,9 @@ static void DisplayTask(void *argument)
 }
 
 /* 输出当前运行状态；温度单位为摄氏度，重量和污浊度按千分比表示。 */
+#ifdef __CC_ARM
+#pragma pop
+#endif
 static void Console_Status(void)
 {
     SharedState_t shared;

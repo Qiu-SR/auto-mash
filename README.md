@@ -2,7 +2,9 @@
 
 当前版本：**v2.2.0 · 2026-11-26**。用于嵌入式原理与应用课程展示，基于 STM32F103C8、FreeRTOS 和 Proteus 8.17。
 
-主分支包含 v2.2.0 之后的翻页响应更新（`2026-11-26-page-response`）；原 v2.2.0 标签保留原始版本。**已知问题：Proteus 手动翻页按钮仍有回弹卡顿反馈，尚未确认修复。** 已排查按钮参数与 OLED 传输负载，详见 [翻页回弹原因排查](Validation/翻页回弹原因排查.txt)。当前 HEX 保留正常中文显示，不含临时停用像素传输的诊断改动。
+主分支最新更新：`2026-12-01-rounded-input-display`。重量、污浊度改为四舍五入显示；翻页传输小幅优化，延迟尚未彻底解决。最新验证见 [数值与翻页验证](Validation/数值与翻页验证_2026-12-01.txt)。
+
+主分支同时保留此前的翻页响应更新；原 v2.2.0 标签保留原始版本。**已知问题：Proteus 手动翻页按钮仍有回弹卡顿反馈，尚未确认修复。** 此前原因排查见 [翻页回弹原因排查](Validation/翻页回弹原因排查.txt)。当前 HEX 保留正常中文显示，不含临时停用像素传输的诊断改动。
 
 ## 直接运行
 
@@ -72,6 +74,7 @@ Keil 构建为 0 错误、0 警告；本机 Proteus 验证覆盖中文显示、�
 .\Validation\Run-DisplayChecks.ps1 -ZigPath 'C:\工具链\zig.exe'
 .\Validation\Run-PageKeyChecks.ps1 -ZigPath 'C:\工具链\zig.exe'
 .\Validation\Run-DisplayLoadCheck.ps1 -ZigPath 'C:\工具链\zig.exe'
+.\Validation\Run-MeasurementChecks.ps1 -ZigPath 'C:\工具链\zig.exe'
 ```
 
 模型检查覆盖快速程序完成、进排水超时、不平衡重试、暂停继续、超温分支、自检恢复；显示检查从当前驱动提取真实函数，验证缓存和局部更新。主机检查不覆盖 MCU 外设或 FreeRTOS 调度。

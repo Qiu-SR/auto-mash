@@ -14,10 +14,12 @@ static void Command(unsigned char value){assert(value==0xAE || value==0xAF);disp
 
 static unsigned char ram[1024];
 static unsigned count;
-static void WriteRange(unsigned char page,unsigned char first,unsigned char last,const unsigned char *data){unsigned x;if(frameActive && hideDuringFlush)assert(displayOn==0);for(x=first;x<=last;x++){ram[page*128+x]=data[x];++count;}}
+static unsigned rangeCount;
+static void WriteRange(unsigned char page,unsigned char first,unsigned char last,const unsigned char *data){unsigned x;++rangeCount;if(frameActive && hideDuringFlush)assert(displayOn==0);for(x=first;x<=last;x++){ram[page*128+x]=data[x];++count;}}
 /* CURRENT_LCD_PRINT_LINE */
 int main(void){
  unsigned before;unsigned char expected[1024];
+ for(before=1;before<sizeof(hanFont)/sizeof(hanFont[0]);++before)assert(hanFont[before-1].code<hanFont[before].code);
  LCD_PrintLine(0,"RPM 450");before=count;
  LCD_PrintLine(0,"RPM 450");assert(count==before);puts("unchanged text: zero transmitted bytes PASS");
  LCD_PrintLine(0,"RPM 451");printf("one digit update: %u pixel bytes (old driver: 256)\n",count-before);assert(count-before<32);
@@ -33,5 +35,18 @@ int main(void){
  puts("page composed before transmission; display restored after flush PASS");
  before=commandCount;LCD_BeginFrame(0);LCD_PrintLine(0,"NEW PAGF");LCD_EndFrame();
  assert(displayOn==1 && commandCount==before);puts("numeric/local update keeps display on PASS");
+ /* 连续切换不同页面，检查未复制的后台区域不会泄漏上一次内容。 */
+ {
+  unsigned iteration,row;char text[32];
+  for(iteration=0;iteration<150;++iteration){
+   LCD_BeginFrame(iteration%3==0);
+   for(row=0;row<4;++row){snprintf(text,sizeof(text),"%u/%u %s",iteration,row,iteration%2?"A":"LONG VALUE");LCD_PrintLine(row,text);}
+   LCD_EndFrame();memcpy(expected,ram,sizeof(expected));
+   memset(screen,0,sizeof(screen));memset(ram,0,sizeof(ram));memset(lastLines,0,sizeof(lastLines));
+   for(row=0;row<4;++row){snprintf(text,sizeof(text),"%u/%u %s",iteration,row,iteration%2?"A":"LONG VALUE");LCD_PrintLine(row,text);}
+   assert(memcmp(expected,ram,sizeof(expected))==0);
+  }
+  puts("150 sparse frame transitions match fresh rendering PASS");
+ }
  return 0;
 }

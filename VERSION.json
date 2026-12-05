@@ -1,15 +1,15 @@
 {
   "version": "2.2.0",
-  "updated": "2026-12-01",
+  "updated": "2026-12-05",
   "name": "STM32全自动洗衣机中文课堂仿真",
-  "variant": "中文OLED、手动翻页及响应优化",
+  "variant": "中文OLED图形化四页界面",
   "mcu": "STM32F103C8",
   "system_clock_hz": 8000000,
   "motor_pwm_hz": 1000,
   "display_check_ms": 100,
   "proteus": "8.17",
   "compiler": "ARMCC 5.06 update 5",
-  "hex_sha256": "03a46323aa5831c7cf64060c2a86ede1efa97d93ea642ef0d9a84fe84f6a99ec",
-  "revision": "2026-12-01-rounded-input-display",
-  "known_issue": "Proteus 手动翻页延迟仅小幅改善，尚未彻底解决，详见 Validation/数值与翻页验证_2026-12-01.txt"
+  "hex_sha256": "27393e03806d5368b40ed96642a90e5eb52a146d04881463814c179f63d3a1d2",
+  "revision": "2026-12-05-graphical-ui",
+  "known_issue": "图形化为整页重绘，翻页约780~970点阵字节，比共享行文字版翻倍；同页数值更新仅19~36字节。Proteus墙钟耗时与鼠标回弹仍需秒表实测，详见Validation/图形界面验证_2026-12-05.txt"
 }

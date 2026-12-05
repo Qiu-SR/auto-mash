@@ -1,0 +1,81 @@
+图形化四页界面验证（2026-12-05，本地未发布）
+
+一、做了什么
+1. 新增界面层 Firmware/Application/washer_ui.c 与 washer_ui.h。
+   只依赖 lcd1602 的画布原语与 measurement_scale 的换算，不引用 FreeRTOS，
+   因此同一份代码可以在主机上编译、出预览图并做排版检查。
+2. 显示驱动新增画布原语：
+   LCD_CanvasBegin / LCD_CanvasEnd       成帧，清后台缓冲并把全部页面标脏
+   LCD_FillRect / LCD_InvertRect         实心、控空、反白矩形
+   LCD_DrawBitmap                        单色位图，留给后续图标
+   LCD_DrawText / LCD_DrawTextInvert     任意坐标文字（y 需 8 的整数倍）
+   LCD_TextWidth                         排版用的像素宽度
+   这些函数只改后台缓冲，仍由 LCD_EndFrame 比较后差分发送，
+   没有新增帧缓冲，RAM 只多出曲线环形缓冲。
+3. 四页布局：
+   总览  进度 / 水量 / 水温   三条条形仪表
+   参数  重量 / 污浊 / 不平衡 三条条形仪表
+   执行器 进水、排水、加热、门锁四个开关方块 + 转速仪表
+   曲线  水温实线、转速虚线，124 点 × 500ms 约 62 秒窗口
+   顶部状态行四页一致：运行阶段、洗涤程序、页码方块、分隔线。
+   故障页改为反白标题条 + 居中的故障名称与提示。
+4. 页数由 3 增至 4；串口 0~3 固定页面，a 自动轮换，翻页键四页循环。
+
+二、构建与资源
+1. ARMCC 5.06 update 5：0 错误、0 警告。
+2. Code=31072（+1184），RO-data=7284，RW-data=308，ZI-data=18332（+252）。
+   新增的 252 字节全部是曲线环形缓冲（124×2 加两个下标）。
+3. RAM 余量：RW+ZI=18640，20KB 中余约 1840 字节，仍可容纳一两个小功能。
+4. 根目录 WashingMachine.hex 与 Firmware/Objects 内输出一致，
+   SHA256 27393e03806d5368b40ed96642a90e5eb52a146d04881463814c179f63d3a1d2，
+   与 VERSION.json、SHA256SUMS.txt 同步。
+
+三、主机侧检查（Validation\Run-DisplayLayoutCheck.ps1）
+该脚本把真实 lcd1602.c 的绘制函数注入测试，并直接编译 washer_ui.c，
+只把 WriteRange 换成计数桩，因此统计到的字节就是总线实际发送量。
+
+  --- 整页绘制（相当于翻页） ---
+  page 1: 969 pixel bytes, 11 ranges
+  page 2: 896 pixel bytes, 14 ranges
+  page 3: 840 pixel bytes, 15 ranges
+  page 4: 779 pixel bytes, 13 ranges
+  fault page: 749 pixel bytes, 9 ranges
+  --- 同页数值更新（不清屏） ---
+  progress 46%: 26 pixel bytes, 8 ranges
+  progress 47%: 19 pixel bytes, 4 ranges
+  progress 48%: 36 pixel bytes, 8 ranges
+  progress 49%: 21 pixel bytes, 6 ranges
+  --- 状态行宽度 --- stage and program fit before page dots PASS
+  --- 故障页宽度 --- fault page text fits 128 pixels PASS
+
+结论：整页重绘 749~969 字节，同页数值更新 19~36 字节。
+与当日稍早的共享行文字版对照：翻页 387~441 字节、同页更新十几字节。
+也就是说图形化把翻页负载提高了约一倍，同页动画仍然很便宜。
+按 12-05 定位出的“GPIO 写是主要代价”换算，翻页约回到 2 万次写量级，
+而每帧指标更新只有数百次写。
+
+四、字体限制（重要）
+字库 oled_font.h 目前只有 89 个汉字，正是当前界面用到的那一批。
+新增文案时若用到字库外的汉字，界面不会报错，只会静默不显示。
+本轮实测：浊、曲、线、中 均不在字库中，因此
+  - 参数页沿用既有的“污”而不是“浊”；
+  - 曲线页标题用“水温转速”，没有“曲线”二字。
+新增 Validation\Check-OledGlyphs.py 做静态核对，当前结果为“全部已收录”。
+补字模需在 Generate-OledFont.py 的字符集里加入目标字后重新生成。
+
+五、未验证与边界
+1. 主机检查不覆盖 MCU 外设、FreeRTOS 调度与 Proteus 的实际墙钟表现。
+2. 未在 Proteus 中实测新一轮的翻页耗时与鼠标回弹；串口 q 仍可跑
+   20 次换页的仿真节拍基准，配合秒表折算墙钟。
+3. 图形化为整页重绘，因此翻页仍会在传输期间熄屏，存在一次短暂黑屏。
+4. LCD_PrintLine 与整行文本接口保留未删，但页面已不再使用；
+   后续若确认无外部引用可以移除。
+
+六、复现
+  powershell -File .\Validation\Run-DisplayLayoutCheck.ps1 -CompilerPath C:\工具链\zig.exe
+  powershell -File .\Validation\Run-DisplayLayoutCheck.ps1 -CompilerPath C:\msys64\mingw64\bin\gcc.exe
+  python .\Validation\Check-OledGlyphs.py
+本机无 zig，使用 WSL 内 gcc 以相同抽取方式跑通同一份检查。
+
+七、附件
+界面预览_2026-12-05.png  四页加故障页的主机渲染结果，不是 Proteus 截图。

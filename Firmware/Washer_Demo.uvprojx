@@ -626,6 +626,16 @@
               <FilePath>.\Application\lcd1602.h</FilePath>
             </File>
             <File>
+              <FileName>washer_ui.c</FileName>
+              <FileType>1</FileType>
+              <FilePath>.\Application\washer_ui.c</FilePath>
+            </File>
+            <File>
+              <FileName>washer_ui.h</FileName>
+              <FileType>5</FileType>
+              <FilePath>.\Application\washer_ui.h</FilePath>
+            </File>
+            <File>
               <FileName>oled_font.h</FileName>
               <FileType>5</FileType>
               <FilePath>.\Application\oled_font.h</FilePath>

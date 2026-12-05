@@ -12,6 +12,7 @@
 #include "bsp.h"
 #include "flash_log.h"
 #include "lcd1602.h"
+#include "washer_ui.h"
 #include "measurement_scale.h"
 #include "washer_control.h"
 #include "washer_plant.h"
@@ -28,6 +29,9 @@ typedef struct
 static SharedState_t s_shared;
 static xSemaphoreHandle s_sharedMutex;
 static xSemaphoreHandle s_displayWake;
+/* 12-05 分片发送试验实测比连续发送更慢（同一页面 70ms 对 53ms 仿真时间），
+ * 因此默认恢复连续发送；串口 f 仍可切到分片用于对照。 */
+static volatile uint8_t s_chunkedDisplay = 0U;
 static volatile uint32_t s_displayPaintMs;
 static volatile uint32_t s_displayMaxPaintMs;
 static xQueueHandle s_sensorQueue;
@@ -48,6 +52,7 @@ static volatile uint8_t s_pageRequestPending;
 static volatile portTickType s_pageRequestTick;
 static volatile uint32_t s_pageLatencyMs;
 static volatile uint32_t s_pageMaxLatencyMs;
+static volatile uint8_t s_displayBenchRequest;
 
 /* 在首次按下沿选页；按键稳定释放后才允许下一次翻页。 */
 void App_PagePressedIrq(void)
@@ -57,7 +62,8 @@ void App_PagePressedIrq(void)
     {
         s_pageArmed = 0U;
         s_pageReleaseTicks = 0U;
-        s_lcdSelection = s_lcdSelection < 3U ? (uint8_t)((s_lcdSelection + 1U) % 3U) : 0U;
+        s_lcdSelection = s_lcdSelection < WASHER_UI_PAGES ?
+            (uint8_t)((s_lcdSelection + 1U) % WASHER_UI_PAGES) : 0U;
         s_pageRequestTick = xTaskGetTickCountFromISR();
         s_pageRequestPending = 1U;
         (void)xSemaphoreGiveFromISR(s_displayWake, &higherPriorityTaskWoken);
@@ -440,21 +446,32 @@ static void PlantTask(void *argument)
     }
 }
 
-/* 显示任务：刷新液晶页面；故障页面优先于手动选页和自动轮换。 */
-static const char *StateChinese(WashingState_t state)
+/* 中文名称表与界面排版已移到 washer_ui.c，本文件只保留任务与调度。 */
+
+/* 在完整I2C事务结束后等待一个系统节拍，让串口等低优先级任务运行。
+ * 仅由显示任务调用；启动清屏期间尚未注册此回调。 */
+static void Display_TransferYield(void)
 {
-    static const char *const names[]={"\xE5\xBE\x85\xE6\x9C\xBA","\xE9\x94\x81\xE9\x97\xA8","\xE8\xBF\x9B\xE6\xB0\xB4","\xE5\x8A\xA0\xE7\x83\xAD","\xE6\xAD\xA3\xE8\xBD\xAC\xE6\xB4\x97\xE6\xB6\xA4","\xE6\xB4\x97\xE6\xB6\xA4\xE5\x81\x9C\xE9\xA1\xBF","\xE5\x8F\x8D\xE8\xBD\xAC\xE6\xB4\x97\xE6\xB6\xA4","\xE6\x8E\x92\xE6\xB0\xB4","\xE6\xBC\x82\xE6\xB4\x97\xE8\xBF\x9B\xE6\xB0\xB4","\xE6\xAD\xA3\xE8\xBD\xAC\xE6\xBC\x82\xE6\xB4\x97","\xE6\xBC\x82\xE6\xB4\x97\xE5\x81\x9C\xE9\xA1\xBF","\xE5\x8F\x8D\xE8\xBD\xAC\xE6\xBC\x82\xE6\xB4\x97","\xE8\x84\xB1\xE6\xB0\xB4\xE5\x8A\xA0\xE9\x80\x9F","\xE9\xAB\x98\xE9\x80\x9F\xE8\x84\xB1\xE6\xB0\xB4","\xE9\x87\x8D\xE6\x96\xB0\xE5\x88\x86\xE5\xB8\x83","\xE5\x81\x9C\xE6\x9C\xBA\xE7\xAD\x89\xE5\xBE\x85","\xE8\xA7\xA3\xE9\x94\x81","\xE6\x95\x85\xE9\x9A\x9C"};
-    return (unsigned)state < 18U ? names[state] : "\xE6\x9C\xAA\xE7\x9F\xA5\xE7\x8A\xB6\xE6\x80\x81";
+    vTaskDelay(1);
 }
-static const char *ProgramChinese(WashingProgram_t program)
+
+/* 串口 q 触发的翻页耗时基准：连续换页固定次数，只统计仿真节拍。
+ * 仿真节拍不等于墙钟；同一次运行用秒表量总时长即可折算单次实际耗时。 */
+#define DISPLAY_BENCH_FRAMES 20U
+static void Display_Benchmark(const SharedState_t *shared)
 {
-    static const char *const names[]={"\xE8\x87\xAA\xE5\x8A\xA8","\xE5\xBF\xAB\xE6\xB4\x97","\xE6\xA0\x87\xE5\x87\x86","\xE5\xBC\xBA\xE6\xB4\x97","\xE7\xBE\x8A\xE6\xAF\x9B"};
-    return (unsigned)program < 5U ? names[program] : "\xE6\x9C\xAA\xE7\x9F\xA5";
-}
-static const char *FaultChinese(WashingFault_t fault)
-{
-    static const char *const names[]={"\xE6\x97\xA0\xE6\x95\x85\xE9\x9A\x9C","\xE9\x97\xA8\xE6\x9C\xAA\xE5\x85\xB3\xE9\x97\xAD","\xE8\xBF\x9B\xE6\xB0\xB4\xE8\xB6\x85\xE6\x97\xB6","\xE6\x8E\x92\xE6\xB0\xB4\xE8\xB6\x85\xE6\x97\xB6","\xE6\xB8\xA9\xE5\xBA\xA6\xE8\xBF\x87\xE9\xAB\x98","\xE8\xB4\x9F\xE8\xBD\xBD\xE4\xB8\x8D\xE5\xB9\xB3\xE8\xA1\xA1","\xE7\xB4\xA7\xE6\x80\xA5\xE5\x81\x9C\xE6\xAD\xA2","\xE5\x81\x9C\xE8\xBD\xAC\xE8\xB6\x85\xE6\x97\xB6"};
-    return (unsigned)fault < 8U ? names[fault] : "\xE6\x9C\xAA\xE7\x9F\xA5\xE6\x95\x85\xE9\x9A\x9C";
+    uint8_t frame;
+    portTickType started;
+    uint8_t chunked = s_chunkedDisplay;
+
+    LCD_SetTransferYield(chunked != 0U ? Display_TransferYield : 0);
+    started = xTaskGetTickCount();
+    for (frame = 0U; frame < DISPLAY_BENCH_FRAMES; ++frame)
+        WasherUi_RenderPage(&shared->ui, (uint8_t)(frame % WASHER_UI_PAGES), 1U);
+    UART1_Printf("PAGE_BENCH frames=%u sim_ms=%lu mode=%s\r\n",
+                 (unsigned)DISPLAY_BENCH_FRAMES,
+                 (unsigned long)((portTickType)(xTaskGetTickCount() - started) * portTICK_RATE_MS),
+                 chunked != 0U ? "chunked" : "continuous");
 }
 
 /* 仅优化显示任务，保留其他任务及快照访问的既有编译设置。 */
@@ -465,16 +482,17 @@ static const char *FaultChinese(WashingFault_t fault)
 static void DisplayTask(void *argument)
 {
     portTickType pageChanged = xTaskGetTickCount();
+    portTickType curveTick = xTaskGetTickCount();
     portTickType paintStarted;
     uint8_t page = 0U;
-    uint8_t previousSelection = 3U;
+    uint8_t previousSelection = WASHER_UI_PAGES;
     SharedState_t shared;
-    char line[32];
     uint32_t visualKey;
     uint32_t previousVisualKey = 0xFFFFFFFFUL;
 
     /* OLED 已在硬件初始化时清屏，不再重复传输整屏。 */
     (void)argument;
+    WasherUi_Reset();
 
     for (;;)
     {
@@ -490,6 +508,21 @@ static void DisplayTask(void *argument)
         TaskHeartbeat(4U);
         Shared_Get(&shared);
 
+        /* 串口 q 排队一次翻页耗时基准；跑完强制重画当前页。 */
+        if (s_displayBenchRequest != 0U)
+        {
+            s_displayBenchRequest = 0U;
+            Display_Benchmark(&shared);
+            previousVisualKey = 0xFFFFFFFFUL;
+        }
+
+        /* 曲线按固定周期采样，不随显示任务的唤醒频率漂移。 */
+        if ((portTickType)(xTaskGetTickCount() - curveTick) >= MS_TO_TICKS(WASHER_UI_SAMPLE_MS))
+        {
+            curveTick = xTaskGetTickCount();
+            WasherUi_Sample(&shared.ui);
+        }
+
         if (selection != previousSelection)
             pageChanged = xTaskGetTickCount();
         previousSelection = selection;
@@ -497,7 +530,7 @@ static void DisplayTask(void *argument)
         {
             page = 0U;
         }
-        else if (selection < 3U)
+        else if (selection < WASHER_UI_PAGES)
         {
             page = selection;
         }
@@ -506,44 +539,22 @@ static void DisplayTask(void *argument)
             if ((portTickType)(xTaskGetTickCount() - pageChanged) >= MS_TO_TICKS(DISPLAY_PAGE_PERIOD_MS))
             {
                 pageChanged = xTaskGetTickCount();
-                page = (uint8_t)((page + 1U) % 3U);
+                page = (uint8_t)((page + 1U) % WASHER_UI_PAGES);
             }
         }
 
         paintStarted = xTaskGetTickCount();
         visualKey = shared.ui.state == WSTATE_FAULT ? 0x100U + shared.ui.fault : page;
-        LCD_BeginFrame(visualKey != previousVisualKey);
+        /* 每帧开始时固定策略，串口切换不打断正在传输的帧。 */
+        LCD_SetTransferYield(s_chunkedDisplay ? Display_TransferYield : 0);
         if (shared.ui.state == WSTATE_FAULT)
         {
-            LCD_PrintLine(0U, "\xE6\x95\x85\xE9\x9A\x9C\xE6\x8A\xA5\xE8\xAD\xA6");
-            LCD_PrintLine(1U, FaultChinese(shared.ui.fault));
-            LCD_PrintLine(2U, shared.ui.selfTest ? "\xE8\x87\xAA\xE6\xA3\x80\xE8\x87\xAA\xE5\x8A\xA8\xE6\x81\xA2\xE5\xA4\x8D" : "\xE6\x8E\x92\xE9\x99\xA4\xE6\x95\x85\xE9\x9A\x9C\xE5\x85\xB3\xE9\x97\xA8");
-            LCD_PrintLine(3U, shared.ui.selfTest ? "\xE8\xAF\xB7\xE7\xA8\x8D\xE5\x80\x99" : "\xE6\x8C\x89\xE5\x90\xAF\xE5\x8A\xA8\xE9\x94\xAE\xE5\xA4\x8D\xE4\xBD\x8D");
-        }
-        else if (page == 0U)
-        {
-            LCD_PrintLine(0U, shared.ui.selfTest ? "\xE8\x87\xAA\xE6\xA3\x80\xE8\xBF\x90\xE8\xA1\x8C" :
-                (shared.ui.paused ? "\xE5\xB7\xB2\xE6\x9A\x82\xE5\x81\x9C" : (shared.ui.cycleComplete ? "\xE6\xB4\x97\xE6\xB6\xA4\xE5\xAE\x8C\xE6\x88\x90" : StateChinese(shared.ui.state))));
-            (void)snprintf(line,sizeof(line),"\xE7\xA8\x8B\xE5\xBA\x8F\x3A\x25\x73",ProgramChinese(shared.ui.program)); LCD_PrintLine(1U,line);
-            (void)snprintf(line,sizeof(line),"\xE6\xB0\xB4\xE9\x87\x8F\x25\x75\x2F\x25\x75",shared.ui.waterMl,shared.ui.targetWaterMl); LCD_PrintLine(2U,line);
-            (void)snprintf(line,sizeof(line),"\xE8\xBF\x9B\xE5\xBA\xA6\x25\x75\x25\x25\x20\x20\xE9\xA1\xB5\x31\x2F\x33",shared.ui.progressPercent); LCD_PrintLine(3U,line);
-        }
-        else if (page == 1U)
-        {
-            (void)snprintf(line,sizeof(line),"\xE9\x87\x8D\xE9\x87\x8F\x25\x75\x25\x25\x20\xE6\xB1\xA1\x25\x75\x25\x25",Measurement_Percent(shared.ui.loadPermille),Measurement_Percent(shared.ui.soilPermille)); LCD_PrintLine(0U,line);
-            (void)snprintf(line,sizeof(line),"\xE6\xB0\xB4\xE6\xB8\xA9\x25\x75\x2E\x25\x75\xE5\xBA\xA6",shared.ui.waterTempDeciC/10U,shared.ui.waterTempDeciC%10U); LCD_PrintLine(1U,line);
-            (void)snprintf(line,sizeof(line),"\xE8\xBD\xAC\xE9\x80\x9F\x25\x64",shared.ui.drumRpm); LCD_PrintLine(2U,line);
-            (void)snprintf(line,sizeof(line),"\xE4\xB8\x8D\xE5\xB9\xB3\xE8\xA1\xA1\x25\x75",shared.ui.imbalancePermille); LCD_PrintLine(3U,line);
+            WasherUi_RenderFault(&shared.ui, (uint8_t)(visualKey != previousVisualKey));
         }
         else
         {
-            (void)snprintf(line,sizeof(line),"\xE8\xBF\x9B\xE6\xB0\xB4\x25\x73\x20\xE6\x8E\x92\xE6\xB0\xB4\x25\x73",shared.ui.inletOn?"\xE5\xBC\x80":"\xE5\x85\xB3",shared.ui.drainOn?"\xE5\xBC\x80":"\xE5\x85\xB3"); LCD_PrintLine(0U,line);
-            (void)snprintf(line,sizeof(line),"\xE5\x8A\xA0\xE7\x83\xAD\x25\x73\x20\xE9\x97\xA8\xE9\x94\x81\x25\x73",shared.ui.heaterOn?"\xE5\xBC\x80":"\xE5\x85\xB3",shared.ui.doorLocked?"\xE5\xBC\x80":"\xE5\x85\xB3"); LCD_PrintLine(1U,line);
-            (void)snprintf(line,sizeof(line),"\xE6\xB3\xA8\xE5\x85\xA5\xE6\x8E\xA9\xE7\xA0\x81\x25\x75",Plant_GetFaultMask()); LCD_PrintLine(2U,line);
-            LCD_PrintLine(3U, "\xE7\xBF\xBB\xE9\xA1\xB5\xE9\x94\xAE\xE5\x88\x87\xE6\x8D\xA2\xE9\xA1\xB5\xE9\x9D\xA2");
+            WasherUi_RenderPage(&shared.ui, page, (uint8_t)(visualKey != previousVisualKey));
         }
-
-        LCD_EndFrame();
         if (pageRequest != 0U)
         {
             s_pageLatencyMs = (portTickType)(xTaskGetTickCount() - requestedAt) * portTICK_RATE_MS;
@@ -607,6 +618,8 @@ static void Console_Diagnostics(void)
     UART1_Printf("receipt_dropped=%lu\r\n", (unsigned long)s_receiptDropped);
     UART1_Printf("DISPLAY paint_ms=%lu max_paint_ms=%lu\r\n",
         (unsigned long)s_displayPaintMs, (unsigned long)s_displayMaxPaintMs);
+    UART1_Printf("DISPLAY chunk_bytes=%u yields=%lu\r\n",
+        (unsigned)(s_chunkedDisplay ? LCD_TRANSFER_CHUNK_BYTES : 128U), (unsigned long)LCD_TransferYieldCount());
     UART1_Printf("PAGE edge_to_done_ms=%lu max_ms=%lu bus_ok=%u\r\n",
         (unsigned long)s_pageLatencyMs, (unsigned long)s_pageMaxLatencyMs, LCD_BusReady());
     UART1_Printf("PAGE_KEY down=%u irq_enabled=%u\r\n",
@@ -703,16 +716,28 @@ static void Console_Poll(void)
                 "i=inlet block d=drain block b=imbalance (toggle)\r\n"
                 "h=inject overtemp fault c=clear plant injections\r\n");
             UART1_WriteString("g=context guide 0/1/2=fixed LCD page a=auto pages\r\n"
+                "f=toggle chunked/continuous display transfer\r\n"
+                "q=page transfer benchmark (20 flips, standby only)\r\n"
                 "QUEUED=accepted; APPLIED=injection set; DISPATCHED=control input sent.\r\n");
             break;
         case 'g': Console_Guide(); break;
-        case '0': case '1': case '2':
+        case 'q':
+            s_displayBenchRequest = 1U;
+            (void)xSemaphoreGive(s_displayWake);
+            UART1_WriteString("PAGE_BENCH queued: time the flip burst with a stopwatch\r\n");
+            break;
+        case 'f':
+            s_chunkedDisplay = s_chunkedDisplay == 0U ? 1U : 0U;
+            (void)xSemaphoreGive(s_displayWake);
+            UART1_Printf("DISPLAY transfer=%s (next frame)\r\n", s_chunkedDisplay ? "chunked" : "continuous");
+            break;
+        case '0': case '1': case '2': case '3':
             s_lcdSelection = (uint8_t)(key - '0');
             (void)xSemaphoreGive(s_displayWake);
             UART1_Printf("LCD fixed page %u (fault overrides)\r\n", s_lcdSelection);
             break;
         case 'a':
-            s_lcdSelection = 3U;
+            s_lcdSelection = WASHER_UI_PAGES;
             (void)xSemaphoreGive(s_displayWake);
             UART1_WriteString("LCD auto pages\r\n");
             break;

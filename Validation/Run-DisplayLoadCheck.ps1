@@ -13,6 +13,7 @@ static void ShowPage(const char *const *lines) {
  for(i=0;i<4;++i)LCD_PrintLine(i,lines[i]);
  LCD_EndFrame();
 }
+static void LoadYield(void) { }
 int main(void) {
  const char *overview[]={"待机","程序:自动","水量0/0","进度0%  页1/3"};
  const char *parameters[]={"重量40% 污40%","水温25.0度","转速0","不平衡280"};
@@ -23,6 +24,12 @@ int main(void) {
  printf("MODE update pixel_bytes=%u\n",count-before);before=count;beforeRanges=rangeCount;
  ShowPage(parameters);printf("PAGE overview_to_parameters pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));before=count;beforeRanges=rangeCount;
  ShowPage(outputs);printf("PAGE parameters_to_outputs pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));
+ memset(screen,0,sizeof(screen));memset(ram,0,sizeof(ram));memset(lastLines,0,sizeof(lastLines));
+ LCD_SetTransferYield(LoadYield);
+ ShowPage(overview);before=count;beforeRanges=rangeCount;
+ LCD_BeginFrame(0);LCD_PrintLine(1,"程序:快洗");LCD_EndFrame();before=count;beforeRanges=rangeCount;
+ ShowPage(parameters);printf("CHUNKED overview_to_parameters pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));before=count;beforeRanges=rangeCount;
+ ShowPage(outputs);printf("CHUNKED parameters_to_outputs pixel_bytes=%u bus_bytes=%u\n",count-before,count-before+7*(rangeCount-beforeRanges));
  return 0;
 }
 '@
